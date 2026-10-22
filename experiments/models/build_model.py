@@ -33,7 +33,7 @@ def generate_model(model_name='resnet10', num_seg_classes=2, no_cuda=False, phas
         ckpt_state = {k.replace("module.", "", 1): v for k, v in pretrain['state_dict'].items()}        # Gather pretrained weights from the checkpoint file imported, removing the module prefix
         matched_state = {k:v for k, v in ckpt_state.items() if k in net_dict.keys()}                    # Keep only items that match the scaffolding from before
 
-        net_dict.update(matched_state)      # Update the network dictionary
+        net_dict.update(matched_state)      # Update the network dictionary (#NOTE Huh?)
         model.load_state_dict(net_dict)     # Load into our model
 
         not_loaded = [k for k in net_dict if k not in matched_state]                    # Find the keys that were not updated

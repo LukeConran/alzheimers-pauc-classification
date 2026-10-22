@@ -8,7 +8,9 @@ import torch                                    #for all the necessary deep lear
 from torch.utils.data import DataLoader         #To organize the files into batches
 from sklearn.metrics import roc_auc_score       #AUROC and pAUC for validation / best-model selection
 from models.build_model import generate_model   #The function that scaffolds the resnet we will use
-from datasets.mri_dataset import MRIDataset
+from losses.build_loss import build_loss, LOSSES  #Loss + optimizer pair for the chosen --loss
+from datasets.mri_dataset import MRIDataset, LABEL_MAP
+from libauc.sampler import DualSampler          #Guarantees pMCI scans in every batch for the LibAUC losses
 
 NUM_SEG_CLASSES = 1                             # One logit per scan (sigmoid -> P(pMCI)), shared by CE and the LibAUC losses
 DEVICE = torch.device("cuda")
@@ -22,7 +24,15 @@ def set_seed(seed):
     torch.cuda.manual_seed_all(seed)
     # For utmost reproducibility (slows speed though):
     # torch.backends.cudnn.benchmark = False
-    # torch.backends.cudnn.deterministic = True 
+    # torch.backends.cudnn.deterministic = True
+
+def tpr_pauc_score(labels, scores, min_tpr):
+    """Two-way pAUC with FPR fully open and TPR >= min_tpr: AUC between the hardest (lowest-scored)
+    (1 - min_tpr) fraction of positives and all negatives. Same definition as libauc.metrics.pauc_roc_score,
+    which crashes when max_fpr=1.0."""
+    pos = np.sort(scores[labels == 1])[:max(1, round((labels == 1).sum() * (1 - min_tpr)))]
+    neg = scores[labels == 0]
+    return roc_auc_score(np.r_[np.ones(len(pos)), np.zeros(len(neg))], np.r_[pos, neg])
 
 def train(args):
     set_seed(args.seed)
@@ -43,9 +53,7 @@ def train(args):
 
     params = [{'params': parameters['base_parameters'], 'lr': args.lr},
                        {'params': parameters['new_parameters'], 'lr':args.lr*args.head_lr_mult}]
-    optimizer = torch.optim.AdamW(params, weight_decay=args.weight_decay)
-    scheduler = torch.optim.lr_scheduler.ExponentialLR(optimizer, gamma=0.99)           #NOTE hardcoded value, also should we change>
-    criterion = torch.nn.BCEWithLogitsLoss()
+    criterion = torch.nn.BCEWithLogitsLoss()    # Validation loss only: same for every --loss so runs are comparable
 
     # Using a cache directory will help tremendously as we reuse data? 
     # But we are no longer using contrastive learning, so it might not be as helpful
@@ -62,12 +70,24 @@ def train(args):
     print(f"Length of training dataset: {len(train_dataset)}")
     print(f"Length of validation dataset: {len(valid_dataset)}")
 
+    # Training loss and its optimizer (some LibAUC losses keep per-sample state, so they need the dataset length)
+    loss_fn, optimizer = build_loss(args, classifier, params, data_len=len(train_dataset))
+    scheduler = torch.optim.lr_scheduler.ExponentialLR(optimizer, gamma=0.99)           #NOTE hardcoded value, also should we change>
+
     # Create data loaders for training and validation
     num_workers=int(os.environ.get("SLURM_CPUS_PER_TASK", 4))
+    
+    # AUC losses compare positives to negatives within a batch, so a batch with no pMCI gives NaN / errors.
+    # DualSampler oversamples pMCI so that sampling_rate of every batch is positive. CE keeps plain shuffling.
+    train_sampler = None
+    if args.loss != 'ce':
+        train_sampler = DualSampler(train_dataset, batch_size=args.batch_size, sampling_rate=args.sampling_rate,
+                                    labels=[LABEL_MAP[item['label']] for item in train_dataset.data], random_seed=args.seed)
     train_loader = DataLoader(
         train_dataset,
         batch_size=args.batch_size,
-        shuffle=True,
+        shuffle=train_sampler is None,
+        sampler=train_sampler,
         num_workers=num_workers,    #sets number of workers to cpus requested in slurm
         pin_memory=True,            #makes cpu->gpu transfer faster
         persistent_workers=True,    #doesn't respawn workers each epoch
@@ -117,14 +137,15 @@ def train(args):
             print(f"Epoch {epoch + 1} - Learning Rate Group {i}: {group['lr']:.6f}", flush=True)
 
         for batch_idx, batch in enumerate(train_loader):
-            images, labels, idx = batch # idx unused by CE, needed later for LibAUC
+            images, labels, idx = batch # idx is used by the LibAUC losses that track per-sample state
             images = images.to(device, non_blocking=True)
             labels = labels.to(device, non_blocking=True).float()
+            idx = idx.to(device, non_blocking=True)
 
             # uses autocast since on an A100 GPU
             with torch.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_amp):
                 logits = classifier(images).squeeze(1)  # (B, 1) -> (B,)
-                loss = criterion(logits, labels)
+            loss = loss_fn(logits.float(), labels, idx)  # loss in fp32: LibAUC losses write into fp32 state buffers
 
             optimizer.zero_grad()
             loss.backward()
@@ -170,7 +191,7 @@ def train(args):
         val_scores = torch.cat(val_scores).numpy()
         val_labels = torch.cat(val_labels).numpy()
         val_auc = roc_auc_score(val_labels, val_scores)
-        val_pauc = roc_auc_score(val_labels, val_scores, max_fpr=args.max_fpr)  # sklearn reports the McClish-standardized pAUC (0.5 = chance)
+        val_pauc = tpr_pauc_score(val_labels, val_scores, args.min_tpr)
         
         #Checkpointing if necessary
         if (epoch + 1) % 10 == 0:
@@ -192,7 +213,7 @@ def train(args):
         epoch_time = time.time() - epoch_start
         print(f"[Epoch {epoch+1}/{args.epochs}] Train Loss: {train_avg_loss:.4f}  Train Acc: {train_acc:.4f} | "
               f"Val Loss: {val_avg_loss:.4f}  Val Acc: {val_acc:.4f}  Val AUC: {val_auc:.4f}  "
-              f"Val pAUC(FPR<={args.max_fpr}): {val_pauc:.4f} | Time: {epoch_time:.1f}s", flush=True)
+              f"Val pAUC(TPR>={args.min_tpr}): {val_pauc:.4f} | Time: {epoch_time:.1f}s", flush=True)
 
         #Save epoch metrics
         epoch_metrics.append({
@@ -225,6 +246,8 @@ if __name__ == "__main__":
     parser.add_argument("--output_dir", type=str, default="results")
     parser.add_argument("--cache_dir", type=str)
     parser.add_argument("--resume", type=str)
+    parser.add_argument("--loss", type=str, default="ce", choices=LOSSES)
+    parser.add_argument("--sampling_rate", type=float, default=0.5)  # fraction of pMCI per batch for the LibAUC losses
 
     #Hyperparameters
     parser.add_argument("--seed", type=int, default=42)
@@ -234,7 +257,7 @@ if __name__ == "__main__":
     parser.add_argument("--weight_decay", type=float, default=1e-3)
     parser.add_argument("--batch_size", type=int, default=8)
     parser.add_argument("--epochs", type=int, default=10)
-    parser.add_argument("--max_fpr", type=float, default=0.3)   # FPR cutoff for the logged validation pAUC
+    parser.add_argument("--min_tpr", type=float, default=0.8)   # TPR floor for the logged validation pAUC (FPR left fully open)
 
     args = parser.parse_args()
     #print args in a nice format
