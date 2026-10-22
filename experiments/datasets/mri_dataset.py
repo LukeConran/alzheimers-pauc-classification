@@ -66,5 +66,5 @@ class MRIDataset(Dataset):
         if self.transform:
             image = self.transform(image)
 
-        return image, LABEL_MAP[item["label"]]
+        return image, LABEL_MAP[item["label"]], idx  # idx is needed by LibAUC's APLoss and pAUC losses
     
