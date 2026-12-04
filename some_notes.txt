@@ -1,0 +1,50 @@
+COHORT EXCLUSIONS (as of 2026-12-03)
+Pipeline: experiments/preprocessing/make_labels.py -> select_scans.py
+
+Label definition (standard 36-month):
+  pMCI = MCI at first visit, dementia diagnosed by month 36 (any follow-up length)
+  sMCI = MCI at first visit, no dementia by month 36, seen at month >= 35
+
+1. DIAGNOSIS RECORDS (make_labels.py)
+  - Visits with no diagnosis or TEAM_NODX (46 + 63 rows): no usable diagnosis.
+  - Visits with no EXAMDATE: months since baseline can't be computed.
+
+2. BUILDING THE COHORT (1,543 MCI at first visit -> 828)
+  - Not MCI at first visit (CN or dementia): the task is MCI conversion.
+  - No dementia by month 36 and last visit before month 35 (697): can't be called
+    stable or converter; they left or haven't been followed long enough yet.
+    35 rather than 36 allows for visits that run slightly early.
+  - ADNI4 (18): phase started ~2023, so almost nobody can have 36 stable months
+    yet; only fast converters qualify (83% pMCI). Biased.
+
+3. SCAN SELECTION (select_scans.py)
+  - Non-structural series (B1 calibration, field maps, scouts, localizers):
+    not T1 anatomical scans; the IDA "T1-weighted" filter pulled them in.
+  - Processed versions (name contains ';', or Type != Original): every subject
+    gets the same preprocessing, starting from raw scans.
+  - Reformatted copies (_MPR_Cor, _MPR_Tra): duplicates of another scan.
+  - Subjects with no T1 within 90 days of baseline (40: 13 no T1 at all,
+    27 only far away, mostly years): the scan must show the brain at the time
+    of the baseline diagnosis.
+
+  RESULT: 788 subjects = 233 pMCI / 555 sMCI
+
+KEPT, BUT DE-PRIORITIZED OR FLAGGED
+  - Repeat and _ND scans: only used if no primary scan exists
+    (_ND = no distortion correction).
+  - late_conv (converts after month 36): counted as sMCI (standard definition).
+    Plan: re-test with them removed from the test set.
+  - reverted (back to CN within 36mo, or dementia -> non-dementia): flagged only.
+    Reason to drop: the label is probably wrong (misdiagnosis or temporary
+    impairment). NOT DECIDED YET.
+
+TO HANDLE LATER: SCANNER / PHASE CONFOUND
+  pMCI rate by phase: ADNI1 47%, ADNI2 28%, ADNI3 15%, ADNIGO 8%
+  pMCI rate by field strength: 1.5T 46%, 3T 23%
+  A model can get above-chance AUC by recognizing the scanner type.
+  Plan: stratify folds on label x phase; report AUC/pAUC within each phase.
+
+NEXT STEPS
+  1. Download the 788 scans (data/processed/image_id_batches.txt -> IDA)
+  2. Preprocessing: skull-strip, register, save .npz (MRIDataset expects this)
+  3. Stratified 5-fold CV by RID (label x phase), built after preprocessing
