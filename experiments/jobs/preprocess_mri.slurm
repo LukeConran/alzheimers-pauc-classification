@@ -6,7 +6,7 @@
 # Finished subjects are skipped, so resubmitting only redoes failures. Failed rows: grep FAILED logs/*.out
 #SBATCH --job-name=prep_mri
 #SBATCH --array=0-78%40
-#SBATCH --time=04:00:00
+#SBATCH --time=01:00:00                # ~2 min/subject x 10, with headroom
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=16G                 # 8G: SynthStrip got OOM-killed on larger scans
