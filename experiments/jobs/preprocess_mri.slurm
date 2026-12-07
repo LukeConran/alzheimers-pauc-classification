@@ -9,7 +9,7 @@
 #SBATCH --time=04:00:00
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
-#SBATCH --mem=8G
+#SBATCH --mem=16G                 # 8G: SynthStrip got OOM-killed on larger scans
 #SBATCH --output=logs/prep_%A_%a.out
 
 set -uo pipefail  # no -e: one bad scan must not stop the rest of this task's rows
