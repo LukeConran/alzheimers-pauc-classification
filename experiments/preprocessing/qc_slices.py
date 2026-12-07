@@ -21,8 +21,8 @@ s = np.array([size[k] for k in order])
 print(f"{len(order)} subjects | brain voxels median {np.median(s):.0f}, min {s.min()} ({order[0]}), max {s.max()} ({order[-1]})")
 z = (s - np.median(s)) / max(1.4826 * np.median(np.abs(s - np.median(s))), 1)  # robust z-score (MAD floor avoids /0)
 for k, zk in zip(order, z):
-    if abs(zk) > 3:
-        print(f"  outlier {k}: {size[k]} voxels (robust z {zk:+.1f})")
+    if len(s) >= 20 and abs(zk) > 3:  # with a handful of subjects the MAD is meaningless
+        print(f"  outlier {k}: {size[k]} voxels (robust z {zk:+.1f}, {size[k] / np.median(s) - 1:+.0%} vs median)")
 
 PER_ROW, ROWS = 4, 10  # 4 subjects x 3 views per row
 per_page = PER_ROW * ROWS
