@@ -20,7 +20,8 @@ a = p.parse_args()
 row = pd.read_csv(a.csv).iloc[a.index]
 out = Path(a.out) / f"{row.PTID}.npz"
 if out.exists():
-    sys.exit(f"{out} exists, skipping")
+    print(f"{out} exists, skipping")
+    sys.exit()  # exit 0: already done is not a failure
 out.parent.mkdir(parents=True, exist_ok=True)
 
 with tempfile.TemporaryDirectory() as tmp:

@@ -1,21 +1,28 @@
 #!/bin/bash
-# One array task per subject. Code runs from the repo clone in $HOME; data, env and logs live on $SCRATCH.
+# Each array task preprocesses PER consecutive rows of downloaded_scans.csv (Grace caps jobs per user,
+# and every array task counts as one job). Code runs from the repo clone in $HOME; data, env and logs on $SCRATCH.
 # Submit from $SCRATCH/adni_proc (logs go to ./logs):
-#   mkdir -p logs && sbatch --array=0-2 $HOME/alzheimers-pauc-classification/experiments/jobs/preprocess_mri.slurm   # test 3 first
-#   sbatch $HOME/alzheimers-pauc-classification/experiments/jobs/preprocess_mri.slurm                                # then all 788
+#   mkdir -p logs && sbatch $HOME/alzheimers-pauc-classification/experiments/jobs/preprocess_mri.slurm
+# Finished subjects are skipped, so resubmitting only redoes failures. Failed rows: grep FAILED logs/*.out
 #SBATCH --job-name=prep_mri
-#SBATCH --array=0-787%100
-#SBATCH --time=00:30:00
+#SBATCH --array=0-78%40
+#SBATCH --time=04:00:00
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=8G
 #SBATCH --output=logs/prep_%A_%a.out
 
-set -euo pipefail
+set -uo pipefail  # no -e: one bad scan must not stop the rest of this task's rows
 source $SCRATCH/envs/prep/bin/activate
 export ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS=$SLURM_CPUS_PER_TASK
 D=$SCRATCH/adni_raw
 REPO=$HOME/alzheimers-pauc-classification
+PER=10                                           # 79 tasks x 10 = 790 >= 788 rows
+N=$(( $(wc -l < $D/downloaded_scans.csv) - 1 ))  # data rows (minus header)
 
-python $REPO/experiments/preprocessing/preprocess_mri.py --csv $D/downloaded_scans.csv --root $D --out $SCRATCH/adni_proc/npz \
-  --template $SCRATCH/templates/mni_brain.nii.gz --sif $SCRATCH/synthstrip.sif
+for i in $(seq $(( SLURM_ARRAY_TASK_ID * PER )) $(( SLURM_ARRAY_TASK_ID * PER + PER - 1 ))); do
+  [ $i -lt $N ] || break
+  python $REPO/experiments/preprocessing/preprocess_mri.py --index $i --csv $D/downloaded_scans.csv --root $D \
+    --out $SCRATCH/adni_proc/npz --template $SCRATCH/templates/mni_brain.nii.gz --sif $SCRATCH/synthstrip.sif \
+    || echo "FAILED index $i"
+done
