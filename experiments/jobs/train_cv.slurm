@@ -19,7 +19,7 @@ LOSS=${LOSS:-ce}; EPOCHS=${EPOCHS:-10}; SEED=${SEED:-42}; TAG=${TAG:-}
 
 # EDIT ME: the env with torch + libauc, and the MedicalNet resnet10 weights
 source $SCRATCH/envs/train/bin/activate
-PRETRAIN=$SCRATCH/pretrain/resnet_10.pth
+PRETRAIN=$HOME/alzheimers-pauc-classification/experiments/pretrain/resnet_10.pth
 
 REPO=$HOME/alzheimers-pauc-classification
 P=$SCRATCH/adni_proc

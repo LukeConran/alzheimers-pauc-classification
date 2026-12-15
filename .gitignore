@@ -23,3 +23,6 @@ experiments/jobs/*.out
 
 # vs settings
 .vscode/
+
+# pretrained weights (large, downloaded separately)
+experiments/pretrain/

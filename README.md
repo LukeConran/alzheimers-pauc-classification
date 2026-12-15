@@ -23,7 +23,7 @@ Then `jobs/train_cv.slurm` trains one fold per array task (`training/train.py`) 
 
 ## Setup
 
-Install PyTorch, numpy, scipy, scikit-learn and pandas, then LibAUC **without its dependencies** (they are heavy and unused):
+Install PyTorch + torchvision (pinned versions that work: torch 2.1.2, torchvision 0.16.2, numpy<2), scipy, scikit-learn and pandas, then LibAUC 2.0.1 **without its dependencies** (they are heavy and unused):
 
 ```bash
 pip install --no-deps libauc && pip install tqdm
