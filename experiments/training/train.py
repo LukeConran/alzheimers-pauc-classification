@@ -50,6 +50,9 @@ def train(args):
         phase='train', 
         pretrain_path=args.checkpoint_pretrain
     )
+    if args.init_from:  # two-stage: start from a trained (e.g. CE) model's weights; optimizer and loss state start fresh
+        classifier.load_state_dict(torch.load(args.init_from, map_location=device))
+        print(f"Initialized model weights from {args.init_from}", flush=True)
 
     params = [{'params': parameters['base_parameters'], 'lr': args.lr},
                        {'params': parameters['new_parameters'], 'lr':args.lr*args.head_lr_mult}]
@@ -246,6 +249,7 @@ if __name__ == "__main__":
     parser.add_argument("--output_dir", type=str, default="results")
     parser.add_argument("--cache_dir", type=str)
     parser.add_argument("--resume", type=str)
+    parser.add_argument("--init_from", type=str)  # best_model_*.pth from a previous run (weights only)
     parser.add_argument("--loss", type=str, default="ce", choices=LOSSES)
     parser.add_argument("--sampling_rate", type=float, default=0.5)  # fraction of pMCI per batch for the LibAUC losses
 
