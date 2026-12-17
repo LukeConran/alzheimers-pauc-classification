@@ -8,7 +8,7 @@ matplotlib.use("Agg")  # no display on the cluster
 import matplotlib.pyplot as plt
 
 S = Path(os.environ["SCRATCH"])
-RAW, NPZ, OUT = S / "adni_raw", S / "adni_proc/npz", S / "adni_proc/qc_before_after"
+RAW, NPZ, OUT = S / "adni_download", S / "adni_mci36/mri_128cube_1p5mm", S / "adni_mci36/qc/before_after"
 OUT.mkdir(parents=True, exist_ok=True)
 scans = pd.read_csv(RAW / "downloaded_scans.csv").set_index("PTID")
 

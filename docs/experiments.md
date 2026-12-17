@@ -1,0 +1,156 @@
+# Experiments: training runs and results
+
+Last updated 2026-12-16. Cohort and preprocessing are in [data.md](data.md).
+
+Local copies of run outputs go in `experiments/results/<run>/` (gitignored; mirrors `$SCRATCH/adni_mci36/results/`), job logs in `experiments/results/logs/` (same layout as `$SCRATCH/adni_mci36/logs/`: `train/2026-12-15_smoke_1ep_fold0/`, `train/2026-12-16_ce_then_auc_10ep/`, new jobs in `train/`).
+
+## Training environment (HPRC Grace)
+
+Venv `$SCRATCH/envs/train` (Python 3.11 from Anaconda 2024.02):
+
+| Package | Version | Note |
+| --- | --- | --- |
+| torch | 2.1.2 (+cu121) | pinned to the version the code was developed on |
+| torchvision | 0.16.2 | required by `libauc.sampler` |
+| libauc | 2.0.1 | installed with `--no-deps` (its declared deps are heavy and unused; pip's "requires … not installed" warning is expected) |
+| numpy | < 2 | torch 2.1 breaks with numpy 2 |
+| scipy, scikit-learn, pandas, tqdm | latest | |
+
+Pretrained weights: MedicalNet ResNet-10, `experiments/pretrain/resnet_10.pth` in the Grace clone (gitignored). 72/74 tensors load; `fc.weight`/`fc.bias` are new.
+
+## Common settings (all runs so far)
+
+| Setting | Value |
+| --- | --- |
+| Data | 788 subjects, 128³ at 1.5 mm, z-scored brain voxels |
+| CV | 5 folds, split seed 42, stratified on label × phase; per fold ~535 train / 95 val / ~158 test |
+| Model | MedicalNet ResNet-10, single-logit head (`fc`) |
+| Batch size | 8 |
+| LR | backbone 1e-4, head 1e-3 (`--head_lr_mult 10`); ExponentialLR γ = 0.99 |
+| Weight decay | 1e-3 |
+| Epochs | 10 |
+| Precision | bf16 autocast (A100) |
+| Model selection | best **val AUROC** epoch |
+| Test metrics | AUROC; pAUC with TPR ≥ 0.8, FPR open (`tpr_pauc_score`; **chance ≈ 0.10**) |
+| Seed | 42 (training and splits) |
+| Job | `experiments/jobs/train_cv.slurm`: 1 × A100, 8 CPUs, 40 GB; array task = fold; trains, then `evaluation/evaluate.py` on the test fold |
+
+Loss / optimizer per objective (`experiments/losses/build_loss.py`):
+
+| `--loss` | Loss | Optimizer | Sampler |
+| --- | --- | --- | --- |
+| `ce` | BCEWithLogits | AdamW (2 LR groups) | shuffle (66 batches/epoch) |
+| `auroc` | AUCMLoss | PESG, adam mode (**one LR group**, head = backbone LR) | DualSampler, 50% pMCI (94 batches/epoch) |
+| `auprc` | APLoss | SOAP, adam mode | DualSampler, 50% pMCI |
+| `pauc` | tpAUC_CVaR_loss (θ₀ = 0.2, θ₁ = 1.0) | AdamW | DualSampler, 50% pMCI |
+
+## Smoke tests (2026-12-15)
+
+Fold 0, 1 epoch, each loss: `sbatch --array=0 --time=00:30:00 --export=ALL,LOSS=<loss>,EPOCHS=1,TAG=_smoke train_cv.slurm` → `results/<loss>_seed42_smoke/fold0`.
+
+| Attempt | Jobs | Outcome |
+| --- | --- | --- |
+| 1 | 20963094–097 | failed at import: `ModuleNotFoundError: torchvision` (needed by `libauc.sampler`) → installed torchvision 0.16.2 |
+| 2 | 20963333–336 | failed after model load (cause to confirm from logs) |
+| 3 | 20963360–363 | **all 4 passed** |
+
+What was needed to get there: the `train` venv (above), MedicalNet weights on Grace, and torchvision.
+
+Passing results (1 epoch, fold 0 only, not for comparison):
+
+| Loss | Epoch time | Batches | Val AUC | Test AUC | Test pAUC |
+| --- | --- | --- | --- | --- | --- |
+| ce | 32 s | 66 | 0.635 | 0.748 | 0.377 |
+| auroc | 32 s | 94 | 0.623 | 0.733 | 0.332 |
+| auprc | 37 s | 94 | 0.636 | 0.744 | 0.376 |
+| pauc | 37 s | 94 | 0.651 | 0.753 | 0.401 |
+
+Notes: accuracy and val BCE are meaningless for the AUC losses (scores aren't calibrated); APLoss's training loss is a surrogate whose sign means nothing. After the smoke tests: job time limit lowered 3 h → 45 min; `kaiming_normal` → `kaiming_normal_` in `resnet.py` (warning only).
+
+## Full runs (2026-12-16)
+
+Two-stage design: CE first, then each AUC loss starts from that fold's best CE model (`--init_from`, weights only; optimizer and loss state fresh). CE → CE is the control for the extra training.
+
+| Run (`results/…`) | Job | Stage 1 | Stage 2 |
+| --- | --- | --- | --- |
+| `ce_seed42` | 20973248 | MedicalNet → CE, 10 ep | — |
+| `auroc_seed42_from_ce` | 20973250 | `ce_seed42` best, per fold | AUROC, 10 ep |
+| `auprc_seed42_from_ce` | 20973251 | ″ | AUPRC, 10 ep |
+| `pauc_seed42_from_ce` | 20973253 | ″ | pAUC, 10 ep |
+| `ce_seed42_from_ce` (control) | 20973255 | ″ | CE, 10 more ep |
+
+Job-to-run mapping confirmed from the logs (`logs/train/2026-12-16_ce_then_auc_10ep/`). Stage-2 jobs were submitted with `--dependency=afterok:<CE job>`; each fold's log shows `Initialized model weights from …/ce_seed42/fold<k>/…`. Epoch time once the cache is warm: 5–9 s (the smoke tests' 32–37 s included filling the cache).
+
+### Results (test set, mean ± sd over 5 folds)
+
+| Run | AUC | pAUC (TPR ≥ 0.8) | Per-fold AUC |
+| --- | --- | --- | --- |
+| CE | 0.677 ± 0.051 | 0.259 ± 0.116 | 0.755 0.672 0.675 0.668 0.613 |
+| CE → CE (control) | 0.680 ± 0.049 | 0.255 ± 0.114 | 0.758 0.677 0.676 0.669 0.621 |
+| CE → AUROC | 0.678 ± 0.050 | 0.258 ± 0.112 | 0.755 0.665 0.685 0.668 0.615 |
+| CE → AUPRC | 0.678 ± 0.049 | 0.240 ± 0.112 | 0.753 0.668 0.670 0.681 0.616 |
+| CE → pAUC | 0.676 ± 0.044 | 0.256 ± 0.104 | 0.749 0.662 0.683 0.651 0.634 |
+
+Within-phase AUC for CE (pooled test predictions): ADNI1 0.589, ADNI2 0.558, ADNI3 0.662, ADNIGO 0.579 (8 pMCI); without late converters 0.702.
+
+The subgroup tables printed on 2026-12-16 pooled **raw** scores across folds, which is invalid for the AUC-loss runs (e.g. CE → pAUC pooled 0.584 vs 0.676 per fold). `summarize_cv.py` now rank-normalizes scores within each fold before pooling; **re-run the summaries** before using any subgroup number for the AUC-loss runs.
+
+### Non-imaging baselines (same 5 folds, out-of-fold)
+
+| Predictor | AUC |
+| --- | --- |
+| ADNI phase only (training-fold pMCI rate of the subject's phase) | **0.692 ± 0.003** |
+| Field strength only | 0.630 ± 0.023 |
+| Age only | 0.568 (pMCI 73.8 vs sMCI 72.2 years) |
+
+### Learning curves (from the logs)
+
+| Run | Train loss (ep 1 → 10) | Val AUC over epochs | Best epoch, folds 0–4 |
+| --- | --- | --- | --- |
+| CE | 0.60 → 0.57 | nearly flat (±0.02) | 3, 10, 7, 7, 1 |
+| CE → CE | 0.58 → 0.56 | flat | 4, 9, 9, 6, 1 |
+| CE → AUROC | flat (AUCM loss 0.02 → 0.07) | flat | 8, 8, 6, 10, 1 |
+| CE → AUPRC | ≈ 0 (surrogate) | flat / slightly down | 4, 7, 1, 8, 1 |
+| CE → pAUC | flat | **erratic** (e.g. fold 3: 0.69 → 0.34 → 0.66) | 1, 8, 1, 1, 1 |
+
+Reference: a constant prediction of the training pMCI rate (29%) has BCE ≈ 0.60.
+
+## Findings
+
+1. **CE is underfitting, not overfitting.** Train loss only goes 0.60 → 0.57, barely below the constant-prediction loss, and val AUC is flat: 10 epochs × 66 steps at LR 1e-4 hardly adapt the network.
+2. **No loss beats CE**, because stage 2 had little to build on and barely moved: differences ≤ 0.004 AUC vs fold sd ~0.05, and per-fold AUCs track the CE fold. For pAUC the best epoch is epoch 1 in 4/5 folds, so the selected "pAUC model" is essentially the CE model; its val AUC is erratic, suggesting the head LR (1e-3) is too high for that loss.
+3. **The CNN does not beat the phase-only baseline** (0.677 vs 0.692). Within-phase AUC is 0.56–0.66, so most of the overall AUC reflects phase/scanner, not conversion. Report phase-only as the baseline and within-phase AUC as the measure of imaging signal.
+4. pAUC varies hugely by fold (0.10–0.42) because it rests on the ~9 lowest-scored pMCI per test fold.
+
+## Next steps
+
+1. **CE LR / epoch sweep on fold 0** (cheap: ~5 min per 50 epochs): LR 1e-4, 3e-4, 1e-3 × 50 epochs. Look for train loss clearly below 0.60 and where val AUC peaks; if train loss falls while val AUC drops, it is overfitting and augmentation / weight decay matter.
+2. Full 5-fold CE with the chosen setting, then stage 2 from it (`--head_lr_mult 1` for pAUC).
+3. Re-run summaries with the rank-normalized pooling (needs `results/` copied over).
+4. Add the non-imaging baselines as a script (`evaluation/baselines.py`).
+5. Improve within-phase signal: intensity harmonization across scanners, augmentation, possibly a hippocampal crop.
+6. Ablation: AUC losses trained directly from MedicalNet (no CE stage).
+7. More seeds once a configuration is worth comparing.
+
+## Training / evaluation caveats
+
+**Losses and training**
+
+- `auroc` has no separate head LR: LibAUC's `PESG` can't take param groups.
+- Hyperparameters probably need tuning per loss (`--lr`, `--sampling_rate`, margin, `theta_0`, …); CE's values may not carry over.
+- `--min_tpr` 0.8 is a placeholder; pick the TPR floor the thesis is about.
+- **Resume doesn't restore LibAUC loss state** (`APLoss`/`tpAUC_CVaR_loss` per-sample state, `AUCMLoss` `a`, `b`, `alpha`), so resuming an AUC-loss run resets it. `--init_from` (stage 2) starts that state fresh on purpose.
+- Resuming duplicates `metrics.json` rows past the last checkpoint; trim to `epoch <= start_epoch` on resume.
+- AUC losses use `DualSampler`, CE plain shuffling: different class balance, and an epoch is a different number of steps. Compare budgets by steps; consider CE with the sampler as a control.
+- CE has no class weighting; add `pos_weight` if it collapses to sMCI.
+- `tpAUC_CVaR_loss` must be imported from `libauc.losses.auc`; its `data_length` is the full training-set length, despite the docstring.
+- `ExponentialLR(gamma=0.99)` is hardcoded and barely decays over 10 epochs.
+- bf16 autocast needs an A100/H100-class GPU.
+- Checkpoint and metrics filenames don't include the loss name; each run needs its own `--output_dir` (`train_cv.slurm` does this).
+
+**Evaluation**
+
+- Best model chosen by val AUROC; val pAUC is too noisy on 95 subjects (28 pMCI) to select on.
+- pAUC (TPR ≥ α, FPR open) has chance level ≈ (1 − α) / 2, **not 0.5**. State it when reporting.
+- `libauc.metrics.pauc_roc_score` crashes with `max_fpr=1.0`, hence the custom `tpr_pauc_score`.
+- Pooled subgroup numbers mix 5 models; scores are rank-normalized within fold first. Treat them as rough.

@@ -1,7 +1,7 @@
 """Score one fold's best model (from train.py) on that fold's test split.
 Writes test_predictions.csv (one row per subject, with phase/field/late_conv/reverted for later analysis)
 and test_metrics.json into the run dir. Run from experiments/:
-  python -m evaluation.evaluate --test_json .../fold0_test.json --image_dir .../npz --run_dir .../fold0"""
+  python -m evaluation.evaluate --test_json .../fold0_test.json --image_dir .../mri_128cube_1p5mm --run_dir .../fold0"""
 import argparse, json, os
 import pandas as pd, torch
 from torch.utils.data import DataLoader

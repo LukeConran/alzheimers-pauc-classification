@@ -6,7 +6,7 @@ Builds on [alzheimers-contrastive-learning](https://github.com/LukeConran/alzhei
 
 ## Cohort
 
-ADNI, 788 subjects (233 pMCI / 555 sMCI), one baseline T1 each. Exclusions and their reasons are in `some_notes.txt`.
+ADNI, 788 subjects (233 pMCI / 555 sMCI), one baseline T1 each. Exclusions, preprocessing and the phase confound: [docs/data.md](docs/data.md).
 
 ## Pipeline
 
@@ -34,9 +34,9 @@ On HPRC, install on a login node (compute nodes have no internet).
 ## Running
 
 ```bash
-cd $SCRATCH/adni_proc
+cd $SCRATCH/adni_mci36
 sbatch --export=ALL,LOSS=ce $HOME/alzheimers-pauc-classification/experiments/jobs/train_cv.slurm   # LOSS: ce | auroc | auprc | pauc
-cd $HOME/alzheimers-pauc-classification/experiments && python -m evaluation.summarize_cv $SCRATCH/adni_proc/results/ce_seed42
+cd $HOME/alzheimers-pauc-classification/experiments && python -m evaluation.summarize_cv $SCRATCH/adni_mci36/results/ce_seed42
 ```
 
-Training and evaluation caveats are in `some_notes.txt`.
+Runs, settings, results and caveats: [docs/experiments.md](docs/experiments.md). Copy run outputs to `experiments/results/` (gitignored).
