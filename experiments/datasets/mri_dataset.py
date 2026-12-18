@@ -1,5 +1,6 @@
 import numpy as np
 import torch
+import torch.nn.functional as F
 from torch.utils.data import Dataset
 import json
 import os
@@ -22,8 +23,10 @@ def augment(x):
     3 voxels (4.5 mm) per axis, and a random intensity scale/offset applied to brain (nonzero) voxels only."""
     if torch.rand(1) < 0.5:
         x = torch.flip(x, dims=[1])  # volume axis 0 = left-right (ANTs index order in MNI space)
-    # roll wraps around, which is harmless: the 128^3 window leaves background (0) margins around the brain
-    x = torch.roll(x, shifts=torch.randint(-3, 4, (3,)).tolist(), dims=(1, 2, 3))
+    # pad + random crop (not torch.roll): brain reaches the window edges, so wrapping would move tissue across
+    d, h, w = x.shape[1:]
+    o = torch.randint(0, 7, (3,)).tolist()
+    x = F.pad(x, (3, 3, 3, 3, 3, 3))[:, o[0]:o[0] + d, o[1]:o[1] + h, o[2]:o[2] + w]
     return torch.where(x != 0, x * (1 + 0.1 * torch.randn(1)) + 0.1 * torch.randn(1), x)
 
 class MRIDataset(Dataset):
