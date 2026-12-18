@@ -10,10 +10,11 @@ def generate_model(model_name='resnet10', num_seg_classes=2, no_cuda=False, phas
     # Scaffold the right model based on user request
     if model_name == 'resnet10':
         model = resnet.resnet10(num_seg_classes=num_seg_classes)
+    # MedicalNet's resnet_18/34 weights use shortcut type A (no downsample conv); 10 and 50 use B
     elif model_name == 'resnet18':
-        model = resnet.resnet18(num_seg_classes=num_seg_classes)
+        model = resnet.resnet18(num_seg_classes=num_seg_classes, shortcut_type='A')
     elif model_name == 'resnet34':
-        model = resnet.resnet34(num_seg_classes=num_seg_classes)
+        model = resnet.resnet34(num_seg_classes=num_seg_classes, shortcut_type='A')
     elif model_name == 'resnet50':
         model = resnet.resnet50(num_seg_classes=num_seg_classes)
     else: 
@@ -37,6 +38,8 @@ def generate_model(model_name='resnet10', num_seg_classes=2, no_cuda=False, phas
         model.load_state_dict(net_dict)     # Load into our model
 
         not_loaded = [k for k in net_dict if k not in matched_state]                    # Find the keys that were not updated
+        # fail loudly if anything besides the new head was left random (e.g. wrong shortcut type for the checkpoint)
+        assert all(k.split('.')[0] in new_layer_names for k in not_loaded), f"backbone tensors not loaded: {not_loaded}"
         print(f"Loaded {len(matched_state)}/{len(net_dict)} tensors from checkpoint")   # Log how many tensors were correctly updated
         print("Unused from checkpoint:", [k for k in ckpt_state if k not in net_dict])  # See what keys from the checkpoint did not match and aren't used
         print("Randomly initialized:", not_loaded)                                      # Show which unloaded keys will train from random initialization
