@@ -9,7 +9,7 @@ from torch.utils.data import DataLoader         #To organize the files into batc
 from sklearn.metrics import roc_auc_score       #AUROC and pAUC for validation / best-model selection
 from models.build_model import generate_model   #The function that scaffolds the resnet we will use
 from losses.build_loss import build_loss, LOSSES  #Loss + optimizer pair for the chosen --loss
-from datasets.mri_dataset import MRIDataset, LABEL_MAP
+from datasets.mri_dataset import MRIDataset, LABEL_MAP, augment
 from libauc.sampler import DualSampler          #Guarantees pMCI scans in every batch for the LibAUC losses
 
 NUM_SEG_CLASSES = 1                             # One logit per scan (sigmoid -> P(pMCI)), shared by CE and the LibAUC losses
@@ -65,7 +65,8 @@ def train(args):
 
     # Generate the datasets used for training and validation
     train_dataset = MRIDataset(
-        json_path=args.train_json, image_dir=args.train_image_dir, cache_dir=train_cache_dir
+        json_path=args.train_json, image_dir=args.train_image_dir, cache_dir=train_cache_dir,
+        transform=augment if args.augment else None,  # validation/test are never augmented
     )
     valid_dataset = MRIDataset(
         json_path=args.valid_json, image_dir=args.valid_image_dir, cache_dir=valid_cache_dir
@@ -250,6 +251,7 @@ if __name__ == "__main__":
     parser.add_argument("--cache_dir", type=str)
     parser.add_argument("--resume", type=str)
     parser.add_argument("--init_from", type=str)  # best_model_*.pth from a previous run (weights only)
+    parser.add_argument("--augment", action="store_true")  # flip/shift/intensity on training scans
     parser.add_argument("--loss", type=str, default="ce", choices=LOSSES)
     parser.add_argument("--sampling_rate", type=float, default=0.5)  # fraction of pMCI per batch for the LibAUC losses
 

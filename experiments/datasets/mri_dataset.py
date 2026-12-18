@@ -10,14 +10,21 @@ LABEL_MAP = {
     "pMCI": 1,
 }
 
-#TODO THIS FILE WILL NEED CHANGING ONCE I CREATE MY CUSTOM pMCI DATASET
-
 def normalize(volume):
     """Z-score using foreground (nonzero) voxels; background stays 0."""
     fg = volume > 0
     out = np.zeros(volume.shape, dtype=np.float32)
     out[fg] = (volume[fg] - volume[fg].mean()) / volume[fg].std()
     return out
+
+def augment(x):
+    """Train-time augmentation for a (1, D, H, W) z-scored volume: random left-right flip, shift of up to
+    3 voxels (4.5 mm) per axis, and a random intensity scale/offset applied to brain (nonzero) voxels only."""
+    if torch.rand(1) < 0.5:
+        x = torch.flip(x, dims=[1])  # volume axis 0 = left-right (ANTs index order in MNI space)
+    # roll wraps around, which is harmless: the 128^3 window leaves background (0) margins around the brain
+    x = torch.roll(x, shifts=torch.randint(-3, 4, (3,)).tolist(), dims=(1, 2, 3))
+    return torch.where(x != 0, x * (1 + 0.1 * torch.randn(1)) + 0.1 * torch.randn(1), x)
 
 class MRIDataset(Dataset):
     def __init__(self, json_path, image_dir, transform=None, cache_dir=None):

@@ -115,17 +115,45 @@ The subgroup tables printed on 2026-12-16 pooled **raw** scores across folds, wh
 
 Reference: a constant prediction of the training pMCI rate (29%) has BCE ≈ 0.60.
 
+## CE learning-rate sweep (2026-12-17)
+
+Fold 0 only, CE, 50 epochs, everything else as in Common settings (head LR = 10 × backbone). `sbatch --array=0 --export=ALL,LOSS=ce,EPOCHS=50,EXTRA=--lr=<LR>,TAG=_e50_lr<LR>` → `results/ce_seed42_e50_lr<LR>/fold0`. Jobs 20983555 (1e-4), 20983558 (3e-4), 20983560 (1e-3).
+
+| Backbone LR | Train loss ep 5 → 50 | Val AUC ep 5 → 50 | Behaviour | Test AUC | Test pAUC |
+| --- | --- | --- | --- | --- | --- |
+| 1e-4 | 0.58 → 0.50 | 0.66 → 0.70 | slow, still rising | 0.716 | 0.318 |
+| **3e-4** | 0.58 → 0.42 | 0.67 → 0.76 | steady, still rising at 50 | **0.746** | 0.325 |
+| 1e-3 | 0.58 → 0.30 | 0.66 → 0.78, erratic | unstable (val acc 0.34–0.42 at ep 30/45, val loss up to 2.4) | 0.708 | 0.275 |
+
+Takeaways: with enough steps CE does learn (train loss well below the 0.60 constant-prediction level); 3e-4 is the usable rate, 1e-3 is unstable. Fold 0's test AUC did not improve over the 10-epoch run (0.755), but fold 0 tested high from epoch 1 and a 95-subject val set is noisy, so this needs all 5 folds. Next: 5-fold CE at 3e-4 × 100 epochs (`TAG=_e100_lr3e-4`), compared with the phase-only baseline and within-phase AUC.
+
+## CE 5-fold, LR 3e-4 × 100 epochs (2026-12-17)
+
+`sbatch --export=ALL,LOSS=ce,EPOCHS=100,EXTRA=--lr=3e-4,TAG=_e100_lr3e-4` → `results/ce_seed42_e100_lr3e-4`. Subgroups use rank-normalized pooling.
+
+| CE run | Test AUC | Test pAUC | ADNI1 | ADNI2 | ADNI3 | ADNIGO (8 pMCI) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 10 ep, LR 1e-4 | 0.677 ± 0.051 | 0.259 ± 0.116 | 0.589 | 0.558 | 0.662 | 0.579 |
+| 100 ep, LR 3e-4 | 0.674 ± 0.043 | 0.210 ± 0.083 | 0.654 | 0.524 | 0.668 | 0.531 |
+| phase-only baseline | 0.692 ± 0.003 | | | | | |
+
+Per-fold AUC: 0.734 0.648 0.694 0.671 0.622. Without late converters 0.698.
+
+Takeaway: fitting the training set better (train loss 0.42) did not generalize; within-phase AUC shifts are within noise. The images add little beyond phase/scanner so far, so a loss comparison on this model would be uninformative. Next: measure the anatomical signal ceiling (FreeSurfer hippocampal volume / ICV baseline, within phase), then augmentation, a 3T-only experiment, and a hippocampus-focused crop.
+
 ## Findings
 
-1. **CE is underfitting, not overfitting.** Train loss only goes 0.60 → 0.57, barely below the constant-prediction loss, and val AUC is flat: 10 epochs × 66 steps at LR 1e-4 hardly adapt the network.
+1. **The 10-epoch CE runs underfit** (fixed by the LR sweep: 3e-4 × 50 epochs reaches train loss 0.42). Train loss only goes 0.60 → 0.57, barely below the constant-prediction loss, and val AUC is flat: 10 epochs × 66 steps at LR 1e-4 hardly adapt the network.
 2. **No loss beats CE**, because stage 2 had little to build on and barely moved: differences ≤ 0.004 AUC vs fold sd ~0.05, and per-fold AUCs track the CE fold. For pAUC the best epoch is epoch 1 in 4/5 folds, so the selected "pAUC model" is essentially the CE model; its val AUC is erratic, suggesting the head LR (1e-3) is too high for that loss.
 3. **The CNN does not beat the phase-only baseline** (0.677 vs 0.692). Within-phase AUC is 0.56–0.66, so most of the overall AUC reflects phase/scanner, not conversion. Report phase-only as the baseline and within-phase AUC as the measure of imaging signal.
 4. pAUC varies hugely by fold (0.10–0.42) because it rests on the ~9 lowest-scored pMCI per test fold.
 
 ## Next steps
 
-1. **CE LR / epoch sweep on fold 0** (cheap: ~5 min per 50 epochs): LR 1e-4, 3e-4, 1e-3 × 50 epochs. Look for train loss clearly below 0.60 and where val AUC peaks; if train loss falls while val AUC drops, it is overfitting and augmentation / weight decay matter.
-2. Full 5-fold CE with the chosen setting, then stage 2 from it (`--head_lr_mult 1` for pAUC).
+1. ~~CE LR / epoch sweep on fold 0~~ done (see above): 3e-4 chosen.
+2. ~~Full 5-fold CE at 3e-4 × 100 epochs~~ done: no gain (see above); stage 2 on hold until imaging signal improves.
+2a. FreeSurfer hippocampal-volume baseline (within phase) to gauge the achievable signal.
+2b. Augmentation (flips, shifts, intensity), 3T-only experiment, hippocampus-focused crop.
 3. Re-run summaries with the rank-normalized pooling (needs `results/` copied over).
 4. Add the non-imaging baselines as a script (`evaluation/baselines.py`).
 5. Improve within-phase signal: intensity harmonization across scanners, augmentation, possibly a hippocampal crop.
