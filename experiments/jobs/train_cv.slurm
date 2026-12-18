@@ -17,25 +17,27 @@
 
 set -euo pipefail
 LOSS=${LOSS:-ce}; EPOCHS=${EPOCHS:-10}; SEED=${SEED:-42}; TAG=${TAG:-}
+MODEL=${MODEL:-resnet10}  # resnet10 | resnet18 | ... (needs pretrain/resnet_<depth>.pth)
 EXTRA=${EXTRA:-}  # extra train.py args, e.g. EXTRA="--lr 3e-4" (use TAG to name the run)
 INIT=${INIT:-}  # optional: run name to start from, e.g. INIT=ce_seed42 -> loads that fold's best model (stage 2)
 
 # EDIT ME: the env with torch + libauc, and the MedicalNet resnet10 weights
 source $SCRATCH/envs/train/bin/activate
-PRETRAIN=$HOME/alzheimers-pauc-classification/experiments/pretrain/resnet_10.pth
+PRETRAIN=$HOME/alzheimers-pauc-classification/experiments/pretrain/resnet_${MODEL#resnet}.pth
 
 REPO=$HOME/alzheimers-pauc-classification
 P=$SCRATCH/adni_mci36
 K=$SLURM_ARRAY_TASK_ID
 SPLIT=$P/splits/seed$SEED/fold$K
-RUN=$P/results/${LOSS}_seed${SEED}${INIT:+_from_${INIT%%_*}}${TAG}/fold$K
+MTAG=""; if [ "$MODEL" != resnet10 ]; then MTAG="_$MODEL"; fi  # resnet10 run names stay as before
+RUN=$P/results/${LOSS}${MTAG}_seed${SEED}${INIT:+_from_${INIT%%_*}}${TAG}/fold$K
 INIT_ARG=""
 if [ -n "$INIT" ]; then INIT_ARG="--init_from $(ls $P/results/$INIT/fold$K/best_model_*.pth)"; fi
 
 cd $REPO/experiments  # train.py's imports resolve from here
 # cache in the job's own local tmp: parallel folds sharing one cache dir could read each other's half-written files
-python -m training.train --loss $LOSS --epochs $EPOCHS --seed $SEED \
+python -m training.train --model_name $MODEL --loss $LOSS --epochs $EPOCHS --seed $SEED \
   --train_json ${SPLIT}_train.json --train_image_dir $P/mri_128cube_1p5mm \
   --valid_json ${SPLIT}_val.json --valid_image_dir $P/mri_128cube_1p5mm \
   --checkpoint_pretrain $PRETRAIN --output_dir $RUN $INIT_ARG $EXTRA --cache_dir ${TMPDIR:-/tmp}/cache_$K
-python -m evaluation.evaluate --test_json ${SPLIT}_test.json --image_dir $P/mri_128cube_1p5mm --run_dir $RUN
+python -m evaluation.evaluate --model_name $MODEL --test_json ${SPLIT}_test.json --image_dir $P/mri_128cube_1p5mm --run_dir $RUN

@@ -141,6 +141,22 @@ Per-fold AUC: 0.734 0.648 0.694 0.671 0.622. Without late converters 0.698.
 
 Takeaway: fitting the training set better (train loss 0.42) did not generalize; within-phase AUC shifts are within noise. The images add little beyond phase/scanner so far, so a loss comparison on this model would be uninformative. Next: measure the anatomical signal ceiling (FreeSurfer hippocampal volume / ICV baseline, within phase), then augmentation, a 3T-only experiment, and a hippocampus-focused crop.
 
+## CE 5-fold with augmentation, LR 3e-4 × 100 epochs (2026-12-18)
+
+`EXTRA="--lr=3e-4 --augment" sbatch --export=ALL,LOSS=ce,EPOCHS=100,TAG=_e100_lr3e-4_aug` → `results/ce_seed42_e100_lr3e-4_aug`.
+
+Augmentation (`datasets/mri_dataset.py: augment`, train split only): random left-right flip (axis 0; confirmed as the most symmetric axis on real data, flip correlation 0.91 vs 0.78), shift of up to ±3 voxels (4.5 mm) per axis by zero-pad + crop (not `torch.roll`: brain reaches the window edge in some subjects, up to ~4,700 voxels within 3 voxels of the edge), and intensity scale/offset (σ = 0.1) on brain voxels.
+
+| CE, LR 3e-4, 100 ep | Test AUC | Test pAUC | ADNI1 | ADNI2 | ADNI3 | ADNIGO (8 pMCI) |
+| --- | --- | --- | --- | --- | --- | --- |
+| no augmentation | 0.674 ± 0.043 | 0.210 ± 0.083 | 0.654 | 0.524 | 0.668 | 0.531 |
+| **augmentation** | **0.688 ± 0.036** | **0.265 ± 0.087** | 0.640 | 0.531 | 0.717 | 0.682 |
+| phase-only baseline | 0.692 ± 0.003 | | | | | |
+
+Per-fold AUC with augmentation: 0.721 0.702 0.698 0.691 0.627 (better than no-aug in 4/5 folds). Without late converters 0.722.
+
+Takeaway: augmentation helps modestly and consistently (+0.014 AUC, +0.055 pAUC, smaller fold sd); keep it on. Still level with the phase-only baseline. ADNI2 is near chance (~0.53) in every run so far while ADNI3 reaches 0.72: worth investigating. Next: ResNet-18 with augmentation (`MODEL=resnet18`), then AD/CN → MCI transfer (Wen et al. 2020) if signal is still weak.
+
 ## Findings
 
 1. **The 10-epoch CE runs underfit** (fixed by the LR sweep: 3e-4 × 50 epochs reaches train loss 0.42). Train loss only goes 0.60 → 0.57, barely below the constant-prediction loss, and val AUC is flat: 10 epochs × 66 steps at LR 1e-4 hardly adapt the network.
@@ -153,7 +169,7 @@ Takeaway: fitting the training set better (train loss 0.42) did not generalize; 
 1. ~~CE LR / epoch sweep on fold 0~~ done (see above): 3e-4 chosen.
 2. ~~Full 5-fold CE at 3e-4 × 100 epochs~~ done: no gain (see above); stage 2 on hold until imaging signal improves.
 2a. FreeSurfer hippocampal-volume baseline (within phase) to gauge the achievable signal.
-2b. Augmentation (flips, shifts, intensity), 3T-only experiment, hippocampus-focused crop.
+2b. ~~Augmentation~~ done (+0.014 AUC, keep on). ResNet-18 + aug next; then AD/CN → MCI transfer learning (field-standard, Wen et al. 2020); 3T-only experiment. Hippocampus crop deferred to stay comparable with whole-brain studies.
 3. Re-run summaries with the rank-normalized pooling (needs `results/` copied over).
 4. Add the non-imaging baselines as a script (`evaluation/baselines.py`).
 5. Improve within-phase signal: intensity harmonization across scanners, augmentation, possibly a hippocampal crop.
